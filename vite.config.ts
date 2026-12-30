@@ -22,11 +22,21 @@ export default defineConfig(() => {
           theme_color: '#09090B',
           background_color: '#09090B',
           display: 'standalone',
+          display_override: ['window-controls-overlay', 'standalone'],
           orientation: 'any',
           prefer_related_applications: false,
+          categories: ['productivity', 'utilities', 'education'],
           start_url: '/',
           scope: '/',
           lang: 'ru',
+          shortcuts: [
+            {
+              name: 'Новый чат',
+              short_name: 'Чат',
+              url: '/',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+          ],
           icons: [
             {
               src: '/pwa-192x192.png',

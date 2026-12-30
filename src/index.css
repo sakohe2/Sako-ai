@@ -54,6 +54,44 @@
   animation: sako-progress-sweep 10s linear forwards;
 }
 
+@keyframes sako-snow-fall {
+  0% {
+    transform: translate3d(0, -8vh, 0);
+  }
+  50% {
+    transform: translate3d(var(--snow-drift, 18px), 52vh, 0);
+  }
+  100% {
+    transform: translate3d(calc(var(--snow-drift, 18px) * -0.4), 108vh, 0);
+  }
+}
+
+@keyframes sako-twinkle {
+  0%,
+  100% {
+    opacity: 0.48;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+.sako-snowflake {
+  animation-name: sako-snow-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+.sako-bulb {
+  animation-name: sako-twinkle;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  will-change: opacity, transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

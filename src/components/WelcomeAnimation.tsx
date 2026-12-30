@@ -7,6 +7,7 @@ import type { Language } from '../types/chat';
 
 interface WelcomeAnimationProps {
   lang: Language;
+  newYearVibe?: boolean;
 }
 
 interface GreetingFrame {
@@ -25,10 +26,10 @@ const IPHONE_GREETINGS: GreetingFrame[] = [
   { text: 'مرحبا', langName: 'العربية', dir: 'rtl' },
 ];
 
-const STEP_DURATION_MS = 400;
-const FINALE_AUTO_CLOSE_MS = 2400;
+const STEP_DURATION_MS = 1150;
+const FINALE_AUTO_CLOSE_MS = 4500;
 
-export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({ lang }) => {
+export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({ lang, newYearVibe = true }) => {
   const [visible, setVisible] = useState(true);
   const [stepIndex, setStepIndex] = useState(0);
   const [showFinale, setShowFinale] = useState(false);
@@ -43,7 +44,7 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({ lang }) => {
 
     if (prefersReduced) {
       setShowFinale(true);
-      const timer = window.setTimeout(() => setVisible(false), 1800);
+      const timer = window.setTimeout(() => setVisible(false), 3200);
       return () => window.clearTimeout(timer);
     }
 
@@ -74,7 +75,7 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({ lang }) => {
           key="sako-iphone-splash"
           initial={{ opacity: 1 }}
           exit={{ opacity: 0, scale: 1.02 }}
-          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+          transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
           className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#FAFAFB] dark:bg-[#09090B] text-zinc-950 dark:text-white px-6 overflow-hidden select-none cursor-pointer"
           onClick={() => setVisible(false)}
           role="dialog"
@@ -87,6 +88,9 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({ lang }) => {
             className="pointer-events-none absolute inset-0 flex items-center justify-center"
           >
             <div className="w-[420px] h-[420px] sm:w-[560px] sm:h-[560px] rounded-full bg-indigo-500/12 dark:bg-indigo-500/18 blur-3xl" />
+            {newYearVibe && (
+              <div className="absolute -top-24 -right-24 w-72 h-72 rounded-full bg-amber-400/12 blur-3xl" />
+            )}
           </div>
 
           {/* Top Skip Control */}
@@ -119,7 +123,7 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({ lang }) => {
                     strokeLinejoin="round"
                     initial={{ pathLength: 0, opacity: 0.4 }}
                     animate={{ pathLength: 1, opacity: 1 }}
-                    transition={{ duration: 2.2, ease: [0.22, 1, 0.36, 1] }}
+                    transition={{ duration: 7.5, ease: [0.22, 1, 0.36, 1] }}
                   />
                 </svg>
 
@@ -129,10 +133,10 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({ lang }) => {
                     <motion.div
                       key={currentGreeting.text}
                       dir={currentGreeting.dir || 'ltr'}
-                      initial={{ opacity: 0, y: 16, scale: 0.94 }}
+                      initial={{ opacity: 0, y: 22, scale: 0.94 }}
                       animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: -14, scale: 1.03 }}
-                      transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                      exit={{ opacity: 0, y: -18, scale: 1.03 }}
+                      transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
                       className="space-y-2"
                     >
                       <div className="font-display text-5xl sm:text-7xl font-extrabold tracking-tight text-zinc-950 dark:text-white">
@@ -150,7 +154,7 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({ lang }) => {
                   {IPHONE_GREETINGS.map((g, idx) => (
                     <span
                       key={g.text}
-                      className={`h-1.5 rounded-full transition-all duration-200 ${
+                      className={`h-1.5 rounded-full transition-all duration-500 ${
                         idx === stepIndex
                           ? 'w-6 bg-indigo-600 dark:bg-indigo-400'
                           : idx < stepIndex
@@ -166,7 +170,7 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({ lang }) => {
                 key="sako-welcome-finale"
                 initial={{ opacity: 0, y: 20, scale: 0.95 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                transition={{ duration: 0.48, ease: [0.16, 1, 0.3, 1] }}
+                transition={{ duration: 0.85, ease: [0.22, 1, 0.36, 1] }}
                 className="flex flex-col items-center space-y-5"
               >
                 <motion.img
@@ -175,14 +179,14 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({ lang }) => {
                   referrerPolicy="no-referrer"
                   initial={{ scale: 0.78, opacity: 0 }}
                   animate={{ scale: 1, opacity: 1 }}
-                  transition={{ duration: 0.4, delay: 0.05, ease: [0.16, 1, 0.3, 1] }}
+                  transition={{ duration: 0.8, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
                   className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover border border-zinc-200 dark:border-zinc-800 shadow-xl shadow-indigo-500/20"
                 />
 
                 <motion.h1
-                  initial={{ opacity: 0, y: 10 }}
+                  initial={{ opacity: 0, y: 14 }}
                   animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.42, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
+                  transition={{ duration: 0.85, delay: 0.25, ease: [0.22, 1, 0.36, 1] }}
                   className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-zinc-950 dark:text-white leading-tight"
                   style={{ textWrap: 'balance' }}
                 >
@@ -192,17 +196,25 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({ lang }) => {
                 <motion.p
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
-                  transition={{ duration: 0.4, delay: 0.22 }}
+                  transition={{ duration: 0.75, delay: 0.45 }}
                   className="text-sm text-zinc-500 dark:text-zinc-400"
                 >
-                  {t.domain}
+                  <span>{t.domain}</span>
+                  {newYearVibe && (
+                    <>
+                      <span aria-hidden="true"> · </span>
+                      <span className="text-amber-600 dark:text-amber-400 font-medium">
+                        {t.newYearGreeting}
+                      </span>
+                    </>
+                  )}
                 </motion.p>
 
                 <motion.button
                   type="button"
-                  initial={{ opacity: 0, y: 8 }}
+                  initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.35, delay: 0.26 }}
+                  transition={{ duration: 0.65, delay: 0.65 }}
                   onClick={() => setVisible(false)}
                   className="mt-2 min-h-[46px] px-6 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400 text-white text-sm font-semibold flex items-center gap-2 shadow-lg shadow-indigo-600/20 transition-colors"
                 >

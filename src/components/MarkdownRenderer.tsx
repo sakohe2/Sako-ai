@@ -1,22 +1,49 @@
 import React, { useState } from 'react';
-import { Check, Copy, Download, Eye, EyeOff, Code2 } from 'lucide-react';
+import {
+  Check,
+  Code2,
+  Copy,
+  Download,
+  Eye,
+  EyeOff,
+  PanelRightOpen,
+} from 'lucide-react';
 import { getTranslation } from '../i18n/translations';
 import type { Language } from '../types/chat';
+import {
+  countCodeLines,
+  formatLineCount,
+  getCodeFileExt,
+  inferArtifactTitle,
+  isArtifactWorthy,
+  isHtmlCode,
+  makeArtifactId,
+} from '../utils/artifacts';
 
 interface MarkdownRendererProps {
   content: string;
   lang: Language;
+  messageId?: string;
+  activeArtifactId?: string | null;
+  onOpenArtifact?: (artifactId: string, tab?: 'preview' | 'code') => void;
   onOpenHtmlInStudio?: (html: string) => void;
 }
 
 type Segment =
   | { type: 'text'; value: string }
-  | { type: 'code'; language: string; value: string };
+  | {
+      type: 'code';
+      language: string;
+      value: string;
+      blockIndex: number;
+      precedingText: string;
+    };
 
 function splitCodeFences(markdown: string): Segment[] {
   const segments: Segment[] = [];
   const fenceRegex = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g;
   let lastIndex = 0;
+  let blockIndex = 0;
   let match: RegExpExecArray | null;
 
   while ((match = fenceRegex.exec(markdown)) !== null) {
@@ -30,6 +57,8 @@ function splitCodeFences(markdown: string): Segment[] {
       type: 'code',
       language: (match[1] || 'text').toLowerCase(),
       value: match[2].replace(/\n$/, ''),
+      blockIndex: blockIndex++,
+      precedingText: markdown.slice(0, match.index),
     });
     lastIndex = fenceRegex.lastIndex;
   }
@@ -218,6 +247,99 @@ function renderProseBlock(text: string): React.ReactNode {
   return <>{elements}</>;
 }
 
+const ArtifactEmbedCard: React.FC<{
+  artifactId: string;
+  title: string;
+  language: string;
+  code: string;
+  isHtml: boolean;
+  isActive: boolean;
+  lang: Language;
+  onOpen: (id: string, tab: 'preview' | 'code') => void;
+}> = ({ artifactId, title, language, code, isHtml, isActive, lang, onOpen }) => {
+  const [copied, setCopied] = useState(false);
+  const t = getTranslation(lang);
+  const lineCount = countCodeLines(code);
+
+  const handleCopy = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={() => onOpen(artifactId, isHtml ? 'preview' : 'code')}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onOpen(artifactId, isHtml ? 'preview' : 'code');
+        }
+      }}
+      className={`my-3.5 group w-full text-left rounded-xl border transition-all duration-150 px-4 py-3 flex items-center justify-between gap-3 cursor-pointer ${
+        isActive
+          ? 'border-indigo-500/80 bg-indigo-50/60 dark:bg-indigo-950/30'
+          : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50/90 dark:bg-[#16161B] hover:border-indigo-500/60'
+      }`}
+    >
+      <div className="flex items-center gap-3 min-w-0">
+        <div
+          className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+            isActive
+              ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+              : 'bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-indigo-600 dark:text-indigo-400'
+          }`}
+        >
+          <Code2 className="w-4 h-4" />
+        </div>
+        <div className="min-w-0">
+          <div className="font-display text-sm font-semibold text-zinc-950 dark:text-white truncate">
+            {title}
+          </div>
+          <div className="text-xs text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5 truncate">
+            <span className="font-mono uppercase text-[11px]">{language || 'code'}</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">{formatLineCount(lineCount, lang)}</span>
+            {isHtml && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{t.artifactClickToOpen}</span>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          onClick={(e) => void handleCopy(e)}
+          title={t.copyCode}
+          aria-label={t.copyCode}
+          className="h-8 w-8 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white flex items-center justify-center transition-colors"
+        >
+          {copied ? (
+            <Check className="w-3.5 h-3.5 text-emerald-500" />
+          ) : (
+            <Copy className="w-3.5 h-3.5" />
+          )}
+        </button>
+        <span className="hidden sm:inline-flex h-8 px-2.5 rounded-lg bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold items-center gap-1.5 whitespace-nowrap">
+          <PanelRightOpen className="w-3.5 h-3.5" />
+          <span>{isActive ? t.artifactOpened : t.artifactOpen}</span>
+        </span>
+      </div>
+    </div>
+  );
+};
+
 const CodeBlockCard: React.FC<{
   language: string;
   code: string;
@@ -228,11 +350,7 @@ const CodeBlockCard: React.FC<{
   const [showPreview, setShowPreview] = useState(false);
   const t = getTranslation(lang);
 
-  const isHtml =
-    language === 'html' ||
-    language === 'htm' ||
-    code.trimStart().toLowerCase().startsWith('<!doctype html') ||
-    code.trimStart().toLowerCase().startsWith('<html');
+  const isHtml = isHtmlCode(language, code);
 
   const handleCopy = async () => {
     try {
@@ -245,24 +363,7 @@ const CodeBlockCard: React.FC<{
   };
 
   const handleDownload = () => {
-    const extMap: Record<string, string> = {
-      html: 'html',
-      htm: 'html',
-      javascript: 'js',
-      js: 'js',
-      typescript: 'ts',
-      ts: 'ts',
-      tsx: 'tsx',
-      jsx: 'jsx',
-      css: 'css',
-      python: 'py',
-      py: 'py',
-      json: 'json',
-      sql: 'sql',
-      bash: 'sh',
-      sh: 'sh',
-    };
-    const ext = extMap[language] || 'txt';
+    const ext = getCodeFileExt(language, isHtml);
     const blob = new Blob([code], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -339,14 +440,45 @@ const CodeBlockCard: React.FC<{
 export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
   content,
   lang,
+  messageId,
+  activeArtifactId,
+  onOpenArtifact,
   onOpenHtmlInStudio,
 }) => {
   const segments = splitCodeFences(content);
 
   return (
     <div className="text-[15px] break-words">
-      {segments.map((seg, index) =>
-        seg.type === 'code' ? (
+      {segments.map((seg, index) => {
+        if (seg.type !== 'code') {
+          return <React.Fragment key={index}>{renderProseBlock(seg.value)}</React.Fragment>;
+        }
+
+        const canShowArtifact =
+          Boolean(messageId) &&
+          Boolean(onOpenArtifact) &&
+          isArtifactWorthy(seg.language, seg.value);
+
+        if (canShowArtifact && messageId && onOpenArtifact) {
+          const artifactId = makeArtifactId(messageId, seg.blockIndex);
+          const html = isHtmlCode(seg.language, seg.value);
+          const title = inferArtifactTitle(seg.language, seg.value, seg.precedingText, lang);
+          return (
+            <ArtifactEmbedCard
+              key={index}
+              artifactId={artifactId}
+              title={title}
+              language={seg.language}
+              code={seg.value}
+              isHtml={html}
+              isActive={activeArtifactId === artifactId}
+              lang={lang}
+              onOpen={onOpenArtifact}
+            />
+          );
+        }
+
+        return (
           <CodeBlockCard
             key={index}
             language={seg.language}
@@ -354,10 +486,8 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
             lang={lang}
             onOpenHtmlInStudio={onOpenHtmlInStudio}
           />
-        ) : (
-          <React.Fragment key={index}>{renderProseBlock(seg.value)}</React.Fragment>
-        )
-      )}
+        );
+      })}
     </div>
   );
 };

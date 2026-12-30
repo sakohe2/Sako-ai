@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
   Check,
+  ChevronDown,
   Code2,
   Cpu,
   Download,
@@ -20,24 +21,28 @@ import {
   RotateCcw,
   Search,
   Settings,
+  Snowflake,
   Square,
   Sun,
+  Terminal,
   Trash2,
   X,
 } from 'lucide-react';
 import { AboutSakoView } from './components/AboutSakoView';
+import { ArtifactsPanel } from './components/ArtifactsPanel';
+import { CodesModal } from './components/CodesModal';
 import { GeneratedMediaCard } from './components/GeneratedMediaCard';
-import { HtmlStudio } from './components/HtmlStudio';
 import { LiveVoiceModal } from './components/LiveVoiceModal';
 import { MarkdownRenderer } from './components/MarkdownRenderer';
+import { NewYearAtmosphere } from './components/NewYearAtmosphere';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SettingsModal } from './components/SettingsModal';
 import { WelcomeAnimation } from './components/WelcomeAnimation';
 import { sakoCrownLogo } from './constants/brand';
+import { extractSessionArtifacts, isHtmlCode } from './utils/artifacts';
 import { getWorldLanguage } from './i18n/languages';
 import {
-  DEFAULT_SAKO_HTML,
   getTranslation,
   hasTranslationBundle,
   saveTranslatedBundle,
@@ -60,9 +65,10 @@ import type {
 const STORAGE_SESSIONS_KEY = 'sakoai_sessions_v1';
 const STORAGE_LANG_KEY = 'sakoai_lang_v1';
 const STORAGE_THEME_KEY = 'sakoai_theme_v1';
-const STORAGE_STUDIO_HTML_KEY = 'sakoai_studio_html_v1';
 const STORAGE_MODEL_KEY = 'sakoai_model_preset_v1';
 const STORAGE_VOICE_KEY = 'sakoai_live_voice_v1';
+const STORAGE_ARTIFACT_EDITS_KEY = 'sakoai_artifact_edits_v1';
+const STORAGE_NEW_YEAR_KEY = 'sakoai_new_year_v1';
 
 const LIVE_VOICE_ORDER: LiveVoiceName[] = ['Zephyr', 'Puck', 'Kore', 'Fenrir', 'Charon'];
 
@@ -192,11 +198,47 @@ export default function App() {
 
   const [activeSessionId, setActiveSessionId] = useState<string>(() => sessions[0]?.id ?? '');
   const [searchQuery, setSearchQuery] = useState('');
-  const [view, setView] = useState<AppView>('chat');
+  const [view, setView] = useState<AppView>(() => {
+    try {
+      const v = new URLSearchParams(window.location.search).get('view');
+      if (v === 'about') return v;
+    } catch {
+      // ignore
+    }
+    return 'chat';
+  });
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showModelsModal, setShowModelsModal] = useState(false);
   const [showLiveModal, setShowLiveModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showCodesModal, setShowCodesModal] = useState(false);
+  const [showPlusMenu, setShowPlusMenu] = useState(false);
+  const [newYearVibe, setNewYearVibe] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_NEW_YEAR_KEY);
+      if (saved === '0' || saved === 'false') return false;
+      return true;
+    } catch {
+      return true;
+    }
+  });
+  const [composerTool, setComposerTool] = useState<null | 'photo' | 'video' | 'code'>(null);
+  const [activeArtifactId, setActiveArtifactId] = useState<string | null>(null);
+  const [artifactTab, setArtifactTab] = useState<'preview' | 'code'>('preview');
+  const [artifactEdits, setArtifactEdits] = useState<Record<string, string>>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_ARTIFACT_EDITS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return parsed as Record<string, string>;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return {};
+  });
   const [translatingLang, setTranslatingLang] = useState<string | null>(null);
   const [translationVersion, setTranslationVersion] = useState(0);
   const [liveVoice, setLiveVoice] = useState<LiveVoiceName>(() => {
@@ -221,18 +263,14 @@ export default function App() {
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
-  const [studioHtml, setStudioHtml] = useState<string>(() => {
-    try {
-      return localStorage.getItem(STORAGE_STUDIO_HTML_KEY) || DEFAULT_SAKO_HTML;
-    } catch {
-      return DEFAULT_SAKO_HTML;
-    }
-  });
 
   const abortRef = useRef<AbortController | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const plusMenuRef = useRef<HTMLDivElement | null>(null);
+  const prevArtifactIdsRef = useRef<string[]>([]);
+  const wasStreamingRef = useRef(false);
 
   const currentLangInfo = getWorldLanguage(lang);
   const t = useMemo(() => getTranslation(lang), [lang, translationVersion]);
@@ -240,6 +278,16 @@ export default function App() {
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) || sessions[0],
     [sessions, activeSessionId]
+  );
+
+  const sessionArtifacts = useMemo(
+    () => extractSessionArtifacts(activeSession?.messages || [], lang, artifactEdits),
+    [activeSession?.messages, lang, artifactEdits]
+  );
+
+  const activeArtifact = useMemo(
+    () => sessionArtifacts.find((a) => a.id === activeArtifactId) || null,
+    [sessionArtifacts, activeArtifactId]
   );
 
   const filteredSessions = useMemo(() => {
@@ -300,19 +348,66 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_STUDIO_HTML_KEY, studioHtml);
-    } catch {
-      // ignore
-    }
-  }, [studioHtml]);
-
-  useEffect(() => {
-    try {
       localStorage.setItem(STORAGE_MODEL_KEY, modelPreset);
     } catch {
       // ignore
     }
   }, [modelPreset]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_ARTIFACT_EDITS_KEY, JSON.stringify(artifactEdits));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [artifactEdits]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_NEW_YEAR_KEY, newYearVibe ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [newYearVibe]);
+
+  useEffect(() => {
+    if (!showPlusMenu) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (plusMenuRef.current && !plusMenuRef.current.contains(e.target as Node)) {
+        setShowPlusMenu(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowPlusMenu(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [showPlusMenu]);
+
+  useEffect(() => {
+    if (activeArtifactId && !sessionArtifacts.some((a) => a.id === activeArtifactId)) {
+      setActiveArtifactId(null);
+    }
+  }, [activeArtifactId, sessionArtifacts]);
+
+  useEffect(() => {
+    const currentIds = sessionArtifacts.map((a) => a.id);
+    if (wasStreamingRef.current && !isStreaming) {
+      const prevSet = new Set(prevArtifactIdsRef.current);
+      const newlyCreated = sessionArtifacts.filter((a) => !prevSet.has(a.id));
+      if (newlyCreated.length > 0 && typeof window !== 'undefined' && window.innerWidth >= 1024) {
+        const latest = newlyCreated[newlyCreated.length - 1];
+        setActiveArtifactId(latest.id);
+        setArtifactTab(latest.isRunnableHtml ? 'preview' : 'code');
+      }
+    }
+    wasStreamingRef.current = isStreaming;
+    prevArtifactIdsRef.current = currentIds;
+  }, [isStreaming, sessionArtifacts]);
 
   useEffect(() => {
     try {
@@ -455,12 +550,47 @@ export default function App() {
     }
   };
 
+  const handleOpenArtifact = (artifactId: string, preferredTab?: 'preview' | 'code') => {
+    const target = sessionArtifacts.find((a) => a.id === artifactId);
+    setActiveArtifactId(artifactId);
+    if (preferredTab) {
+      setArtifactTab(preferredTab);
+    } else if (target) {
+      setArtifactTab(isHtmlCode(target.language, target.code) ? 'preview' : 'code');
+    }
+  };
+
+  const handleChangeArtifactCode = (artifactId: string, nextCode: string) => {
+    setArtifactEdits((prev) => ({ ...prev, [artifactId]: nextCode }));
+  };
+
+  const handleResetArtifactEdits = (artifactId: string) => {
+    setArtifactEdits((prev) => {
+      const next = { ...prev };
+      delete next[artifactId];
+      return next;
+    });
+  };
+
   const handleSend = async (overridePrompt?: string, overrideMode?: AssistantMode) => {
     if (!activeSession || isStreaming) return;
     const rawText = (overridePrompt !== undefined ? overridePrompt : input).trim();
     if (!rawText && attachments.length === 0) return;
 
     let textToSend = rawText;
+    if (overridePrompt === undefined && composerTool && !rawText.startsWith('/')) {
+      if (composerTool === 'photo') {
+        textToSend = `/photo ${rawText}`;
+      } else if (composerTool === 'video') {
+        textToSend = `/video ${rawText}`;
+      } else if (composerTool === 'code') {
+        textToSend = `/code ${rawText}`;
+      }
+      setComposerTool(null);
+    } else if (overridePrompt === undefined && composerTool) {
+      setComposerTool(null);
+    }
+
     let targetPersona: PersonaTone = activeSession.persona === 'angry' ? 'angry' : 'normal';
 
     const normalCmdMatch = rawText.match(/^\/(?:normal|calm|kind|angry\s+off)(?:\s+([\s\S]*))?$/i);
@@ -663,7 +793,33 @@ export default function App() {
       return;
     }
 
-    const targetMode = overrideMode || activeSession.mode;
+    const codeCmdMatch = textToSend.match(/^\/(?:code|codes|код|коды)(?:\s+([\s\S]*))?$/i);
+    let autoCodeMode: AssistantMode | undefined;
+    if (codeCmdMatch) {
+      const codeQuery = (codeCmdMatch[1] || '').trim();
+      if (!codeQuery && attachments.length === 0) {
+        if (overridePrompt === undefined) {
+          setInput('');
+          if (textareaRef.current) textareaRef.current.style.height = 'auto';
+        }
+        setShowCodesModal(true);
+        return;
+      }
+      if (codeQuery) {
+        const lowerQ = codeQuery.toLowerCase();
+        if (/(игр|game|ойын|змейк|snake|тетрис|tetris|кликер|clicker|арканоид|pong|flappy|крестик|гонк|шутер)/.test(lowerQ)) {
+          autoCodeMode = 'games';
+          textToSend = `Создай готовую рабочую игру по описанию пользователя в одном \`\`\`html файле (с графикой, счётом, управлением и запуском прямо в предпросмотре), и кратко объясни словами как играть: ${codeQuery}`;
+        } else if (/(сайт|веб|лендинг|приложени|калькулятор|таймер|секундомер|генератор|трекер|меню|страниц|dashboard|portfolio|app|site|қосымша)/.test(lowerQ) && !/(telegram|телеграм|discord|python|питон|bot|бот)/.test(lowerQ)) {
+          autoCodeMode = 'html';
+          textToSend = `Создай готовую интерактивную вещь (приложение, инструмент или сайт) по описанию пользователя в одном \`\`\`html файле, чтобы сразу открыть и пользоваться в предпросмотре: ${codeQuery}`;
+        } else {
+          textToSend = `Пользователь описал словами, что нужно сделать — напиши готовый, рабочий и безопасный код/команды с понятными комментариями прямо внутри кода и простым объяснением, куда вставить и как запустить: ${codeQuery}`;
+        }
+      }
+    }
+
+    const targetMode = overrideMode || autoCodeMode || activeSession.mode;
     const userMsg: ChatMessage = {
       id: createId(),
       role: 'user',
@@ -860,17 +1016,6 @@ export default function App() {
     a.download = `sakoai-chat-${activeSession.id}.html`;
     a.click();
     URL.revokeObjectURL(url);
-  };
-
-  const handleOpenHtmlInStudio = (html: string) => {
-    setStudioHtml(html);
-    setView('studio');
-  };
-
-  const handleAskSakoImproveHtml = (html: string) => {
-    const prompt = `${t.studioImprovePrompt}${html}\n\`\`\``;
-    setView('chat');
-    void handleSend(prompt, 'html');
   };
 
   const handleSaveLiveTranscript = (transcriptText: string) => {
@@ -1127,6 +1272,20 @@ export default function App() {
             </button>
           </div>
 
+          <button
+            type="button"
+            onClick={() => setNewYearVibe((v) => !v)}
+            aria-pressed={newYearVibe}
+            className={`w-full min-h-[36px] px-2.5 rounded-xl border text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+              newYearVibe
+                ? 'border-sky-300/80 dark:border-sky-500/40 bg-sky-50/90 dark:bg-sky-950/35 text-sky-700 dark:text-sky-300'
+                : 'border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-[#16161A] text-zinc-600 dark:text-zinc-400 hover:border-sky-400/50'
+            }`}
+          >
+            <Snowflake className="w-3.5 h-3.5 shrink-0" />
+            <span>{t.newYearToggleLabel}</span>
+          </button>
+
           <PWAInstallButton lang={lang} variant="sidebar" />
         </div>
       </aside>
@@ -1182,17 +1341,6 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setView('studio')}
-              className={`py-4 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                view === 'studio'
-                  ? 'border-indigo-600 dark:border-indigo-400 text-zinc-950 dark:text-white'
-                  : 'border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200'
-              }`}
-            >
-              {t.studioTab}
-            </button>
-            <button
-              type="button"
               onClick={() => setView('about')}
               className={`py-4 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                 view === 'about'
@@ -1232,21 +1380,14 @@ export default function App() {
         </header>
 
         {/* Active View */}
-        {view === 'studio' ? (
-          <HtmlStudio
-            lang={lang}
-            htmlCode={studioHtml}
-            onChangeHtml={setStudioHtml}
-            onAskSakoImprove={handleAskSakoImproveHtml}
-          />
-        ) : view === 'about' ? (
+        {view === 'about' ? (
           <AboutSakoView
             lang={lang}
             onStartChat={() => setView('chat')}
-            onOpenStudio={() => setView('studio')}
           />
         ) : (
-          <main className="flex-1 flex flex-col min-h-0">
+          <div className="flex-1 flex min-h-0 overflow-hidden">
+          <main className="flex-1 flex flex-col min-w-0 min-h-0">
             {/* Message Stream */}
             <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
               {!hasMessages ? (
@@ -1277,6 +1418,23 @@ export default function App() {
                     <p className="text-[15px] sm:text-base text-zinc-600 dark:text-zinc-300 leading-relaxed max-w-2xl">
                       {t.welcomeSubhead}
                     </p>
+
+                    {newYearVibe && (() => {
+                      const now = new Date();
+                      const target2027 = new Date(2027, 0, 1);
+                      const diffMs = target2027.getTime() - now.getTime();
+                      const daysLeft = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+                      return (
+                        <div className="flex items-center gap-2 text-xs sm:text-sm text-amber-700 dark:text-amber-300/95 font-medium">
+                          <Snowflake className="w-4 h-4 text-sky-500 dark:text-sky-400 shrink-0" />
+                          <span>
+                            {daysLeft > 0
+                              ? `${t.newYearGreeting} · ${t.newYearCountdown} ${daysLeft} ${t.newYearDaysShort}`
+                              : t.newYearToday}
+                          </span>
+                        </div>
+                      );
+                    })()}
 
                     <div className="pt-1 flex flex-wrap items-center gap-3">
                       <button
@@ -1380,7 +1538,9 @@ export default function App() {
                               <MarkdownRenderer
                                 content={msg.text}
                                 lang={lang}
-                                onOpenHtmlInStudio={handleOpenHtmlInStudio}
+                                messageId={msg.id}
+                                activeArtifactId={activeArtifactId}
+                                onOpenArtifact={handleOpenArtifact}
                               />
                             ) : (
                               <div className="text-sm text-zinc-500 dark:text-zinc-400">
@@ -1457,6 +1617,22 @@ export default function App() {
                         </span>
                         <span className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
                           {t.videoCmdDesc}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInput('');
+                          setShowCodesModal(true);
+                        }}
+                        className="w-full text-left px-3 py-2 rounded-xl hover:bg-indigo-50 dark:hover:bg-indigo-950/40 flex items-center justify-between gap-3 transition-colors"
+                      >
+                        <span className="flex items-center gap-2 text-xs font-semibold text-indigo-600 dark:text-indigo-400">
+                          <Terminal className="w-4 h-4 shrink-0" />
+                          <span className="font-mono">/code</span>
+                        </span>
+                        <span className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                          {t.codesCmdDesc}
                         </span>
                       </button>
                       <button
@@ -1539,6 +1715,35 @@ export default function App() {
                     </div>
                   )}
 
+                  {composerTool && (
+                    <div className="flex items-center gap-2 px-1">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-500/35 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                        {composerTool === 'photo' ? (
+                          <ImagePlus className="w-3.5 h-3.5 shrink-0" />
+                        ) : composerTool === 'video' ? (
+                          <Film className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <Code2 className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span>
+                          {composerTool === 'photo'
+                            ? t.toolChipPhoto
+                            : composerTool === 'video'
+                              ? t.toolChipVideo
+                              : t.toolChipCode}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setComposerTool(null)}
+                          aria-label={t.close}
+                          className="ml-0.5 text-indigo-600 dark:text-indigo-300 hover:text-indigo-950 dark:hover:text-white rounded"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    </div>
+                  )}
+
                   <textarea
                     ref={textareaRef}
                     rows={1}
@@ -1554,133 +1759,218 @@ export default function App() {
                         void handleSend();
                       }
                     }}
-                    placeholder={t.inputPlaceholder}
+                    placeholder={
+                      composerTool === 'code'
+                        ? t.composerCodePlaceholder
+                        : composerTool === 'photo'
+                          ? t.composerPhotoPlaceholder
+                          : composerTool === 'video'
+                            ? t.composerVideoPlaceholder
+                            : t.inputPlaceholder
+                    }
                     className="w-full resize-none bg-transparent px-2 py-1.5 text-[15px] text-zinc-950 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none max-h-[180px]"
                   />
 
-                  <div className="space-y-2 pt-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                        <input
-                          ref={fileInputRef}
-                          type="file"
-                          accept="image/png,image/jpeg,image/webp,.html,.htm,.css,.js,.ts,.tsx,.jsx,.json,.py,.md,.txt,.sql"
-                          multiple
-                          onChange={handleFileChange}
-                          className="hidden"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => fileInputRef.current?.click()}
-                          title={t.attachFile}
-                          aria-label={t.attachFile}
-                          className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors shrink-0"
-                        >
-                          <Paperclip className="w-4 h-4" />
-                        </button>
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,.html,.htm,.css,.js,.ts,.tsx,.jsx,.json,.py,.md,.txt,.sql"
+                        multiple
+                        onChange={handleFileChange}
+                        className="hidden"
+                      />
 
-                        {/* Live Voice & Phone Screen/Camera Modal Trigger */}
+                      {/* Clean ChatGPT / Claude-style "+" Menu Button */}
+                      <div ref={plusMenuRef} className="relative">
                         <button
                           type="button"
-                          onClick={() => setShowLiveModal(true)}
-                          title={t.liveModalTitle}
-                          className="min-h-[38px] px-3 py-1.5 rounded-xl border border-indigo-200 dark:border-indigo-500/35 bg-indigo-50 dark:bg-indigo-950/50 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/55 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                        >
-                          <Mic className="w-3.5 h-3.5 shrink-0" />
-                          <span>{t.liveVoiceButton}</span>
-                        </button>
-
-                        {/* Free Photo Creation Trigger */}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const cleaned = input.replace(/^\/(?:photo|фото|video|видео)\s*/i, '').trim();
-                            if (cleaned) {
-                              void handleSend(`/photo ${cleaned}`);
-                            } else {
-                              setInput('/photo ');
-                              textareaRef.current?.focus();
-                            }
-                          }}
-                          title={t.photoCmdDesc}
-                          className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:border-indigo-500/60 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                        >
-                          <ImagePlus className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                          <span>{t.photoButton}</span>
-                        </button>
-
-                        {/* Free Video Creation Trigger */}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const cleaned = input.replace(/^\/(?:photo|фото|video|видео)\s*/i, '').trim();
-                            if (cleaned) {
-                              void handleSend(`/video ${cleaned}`);
-                            } else {
-                              setInput('/video ');
-                              textareaRef.current?.focus();
-                            }
-                          }}
-                          title={t.videoCmdDesc}
-                          className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:border-indigo-500/60 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                        >
-                          <Film className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                          <span>{t.videoButton}</span>
-                        </button>
-
-                        {/* /angry Fierce Mode Command Toggle */}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (activeSession?.persona === 'angry') {
-                              handleSetPersona('normal');
-                            } else {
-                              void handleSend('/angry');
-                            }
-                          }}
-                          title={t.angryCmdDesc}
-                          className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 ${
-                            activeSession?.persona === 'angry'
-                              ? 'border-red-500 bg-red-600 text-white'
-                              : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 hover:border-red-400/70'
+                          onClick={() => setShowPlusMenu((v) => !v)}
+                          title={t.plusMenuLabel}
+                          aria-label={t.plusMenuLabel}
+                          aria-expanded={showPlusMenu}
+                          className={`min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl border transition-colors shrink-0 ${
+                            showPlusMenu
+                              ? 'border-zinc-300 dark:border-zinc-600 bg-zinc-100 dark:bg-zinc-800 text-zinc-950 dark:text-white'
+                              : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:border-zinc-300 dark:hover:border-zinc-700'
                           }`}
                         >
-                          <Flame className="w-3.5 h-3.5 shrink-0" />
-                          <span className="font-mono">{t.angryCommandLabel}</span>
+                          <Plus
+                            className={`w-4 h-4 transition-transform duration-150 ${
+                              showPlusMenu ? 'rotate-45' : ''
+                            }`}
+                          />
                         </button>
 
-                        {/* 5 Free Gemini Models Details Trigger */}
-                        <button
-                          type="button"
-                          onClick={() => setShowModelsModal(true)}
-                          title={t.modelsButtonLabel}
-                          className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:border-zinc-300 dark:hover:border-zinc-700 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                        >
-                          <Cpu className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                          <span className="hidden sm:inline">{t.modelsButtonLabel}</span>
-                        </button>
+                        {showPlusMenu && (
+                          <div
+                            role="menu"
+                            className="absolute left-0 bottom-full mb-2 w-64 sm:w-72 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#141418] shadow-xl p-1.5 z-30 space-y-0.5"
+                          >
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setShowPlusMenu(false);
+                                fileInputRef.current?.click();
+                              }}
+                              className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800/80 flex items-center gap-2.5 text-sm text-zinc-800 dark:text-zinc-100 transition-colors"
+                            >
+                              <Paperclip className="w-4 h-4 text-zinc-500 dark:text-zinc-400 shrink-0" />
+                              <span className="truncate">{t.plusMenuAttach}</span>
+                            </button>
 
-                        {/* Settings Gear (All World Languages, Theme, Defaults) */}
+                            <div className="my-1 border-t border-zinc-200/70 dark:border-zinc-800" />
+
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setShowPlusMenu(false);
+                                setComposerTool('code');
+                                textareaRef.current?.focus();
+                              }}
+                              className="w-full text-left px-3 py-2 rounded-xl hover:bg-indigo-50 dark:hover:bg-indigo-950/40 flex items-start gap-2.5 transition-colors"
+                            >
+                              <Code2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
+                              <span className="min-w-0">
+                                <span className="block text-sm font-medium text-zinc-900 dark:text-white">
+                                  {t.plusMenuCode}
+                                </span>
+                                <span className="block text-[11px] text-zinc-500 dark:text-zinc-400 leading-snug">
+                                  {t.plusMenuCodeDesc}
+                                </span>
+                              </span>
+                            </button>
+
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setShowPlusMenu(false);
+                                setComposerTool('photo');
+                                textareaRef.current?.focus();
+                              }}
+                              className="w-full text-left px-3 py-2 rounded-xl hover:bg-indigo-50 dark:hover:bg-indigo-950/40 flex items-center gap-2.5 text-sm text-zinc-800 dark:text-zinc-100 transition-colors"
+                            >
+                              <ImagePlus className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                              <span className="truncate">{t.plusMenuPhoto}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setShowPlusMenu(false);
+                                setComposerTool('video');
+                                textareaRef.current?.focus();
+                              }}
+                              className="w-full text-left px-3 py-2 rounded-xl hover:bg-indigo-50 dark:hover:bg-indigo-950/40 flex items-center gap-2.5 text-sm text-zinc-800 dark:text-zinc-100 transition-colors"
+                            >
+                              <Film className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                              <span className="truncate">{t.plusMenuVideo}</span>
+                            </button>
+
+                            <div className="my-1 border-t border-zinc-200/70 dark:border-zinc-800" />
+
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setShowPlusMenu(false);
+                                setShowCodesModal(true);
+                              }}
+                              className="w-full text-left px-3 py-2 rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800/80 flex items-center gap-2.5 text-sm text-zinc-700 dark:text-zinc-200 transition-colors"
+                            >
+                              <Terminal className="w-4 h-4 text-zinc-500 dark:text-zinc-400 shrink-0" />
+                              <span className="truncate">{t.plusMenuTemplates}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setShowPlusMenu(false);
+                                if (activeSession?.persona === 'angry') {
+                                  handleSetPersona('normal');
+                                } else {
+                                  void handleSend('/angry');
+                                }
+                              }}
+                              className="w-full text-left px-3 py-2 rounded-xl hover:bg-red-50 dark:hover:bg-red-950/35 flex items-center gap-2.5 text-sm text-zinc-700 dark:text-zinc-200 transition-colors"
+                            >
+                              <Flame className="w-4 h-4 text-red-500 shrink-0" />
+                              <span className="truncate">
+                                {activeSession?.persona === 'angry'
+                                  ? t.plusMenuNormal
+                                  : t.plusMenuAngry}
+                              </span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Quick toggle to reopen latest artifact when panel is closed */}
+                      {sessionArtifacts.length > 0 && !activeArtifact && (
                         <button
                           type="button"
-                          onClick={() => setShowSettingsModal(true)}
-                          title={t.settingsTitle}
-                          aria-label={t.settingsButton}
-                          className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:border-zinc-300 dark:hover:border-zinc-700 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                          onClick={() => {
+                            const latest = sessionArtifacts[sessionArtifacts.length - 1];
+                            handleOpenArtifact(latest.id);
+                          }}
+                          className="min-h-[38px] px-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:border-indigo-500/60 flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
                         >
-                          <Settings className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                          <span className="uppercase text-[11px] font-semibold">
-                            {lang.length <= 5 ? lang : currentLangInfo.nativeName}
+                          <Code2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                          <span>{t.artifactsHeaderButton}</span>
+                          <span className="text-zinc-400 font-mono tabular-nums">
+                            {sessionArtifacts.length}
                           </span>
                         </button>
-                      </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {/* Compact Model Selector Trigger (like Claude / ChatGPT) */}
+                      <button
+                        type="button"
+                        onClick={() => setShowModelsModal(true)}
+                        title={t.modelsButtonLabel}
+                        className="min-h-[38px] px-2.5 rounded-xl text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors flex items-center gap-1 whitespace-nowrap shrink-0"
+                      >
+                        <Cpu className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                        <span>{t.modelPresets[modelPreset].short}</span>
+                        <ChevronDown className="w-3 h-3 text-zinc-400 shrink-0" />
+                      </button>
+
+                      {/* Settings icon */}
+                      <button
+                        type="button"
+                        onClick={() => setShowSettingsModal(true)}
+                        title={t.settingsTitle}
+                        aria-label={t.settingsButton}
+                        className="hidden sm:flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors shrink-0"
+                      >
+                        <Settings className="w-4 h-4" />
+                      </button>
+
+                      {/* Compact Voice Live Mic button */}
+                      <button
+                        type="button"
+                        onClick={() => setShowLiveModal(true)}
+                        title={t.liveModalTitle}
+                        aria-label={t.liveVoiceButton}
+                        className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-zinc-500 hover:text-indigo-600 dark:text-zinc-400 dark:hover:text-indigo-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors shrink-0"
+                      >
+                        <Mic className="w-4 h-4" />
+                      </button>
 
                       {isStreaming ? (
                         <button
                           type="button"
                           onClick={handleStopStreaming}
                           aria-label={t.stop}
-                          className="min-h-[40px] px-4 rounded-xl bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold flex items-center gap-1.5 hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors whitespace-nowrap shrink-0"
+                          className="min-h-[38px] px-3.5 rounded-xl bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold flex items-center gap-1.5 hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors whitespace-nowrap shrink-0"
                         >
                           <Square className="w-3.5 h-3.5 fill-current" />
                           <span>{t.stop}</span>
@@ -1691,36 +1981,33 @@ export default function App() {
                           onClick={() => void handleSend()}
                           disabled={!input.trim() && attachments.length === 0}
                           aria-label={t.send}
-                          className="min-h-[40px] min-w-[40px] px-3.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-35 disabled:pointer-events-none transition-colors whitespace-nowrap shrink-0"
+                          className="min-h-[38px] min-w-[38px] px-3 rounded-xl bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-35 disabled:pointer-events-none transition-colors whitespace-nowrap shrink-0"
                         >
                           <ArrowUp className="w-4 h-4" />
-                          <span className="hidden sm:inline">{t.send}</span>
                         </button>
                       )}
-                    </div>
-
-                    <div className="flex items-center gap-1 overflow-x-auto p-1 rounded-xl bg-zinc-100/90 dark:bg-zinc-900/90 border border-zinc-200/70 dark:border-zinc-800">
-                      {MODEL_PRESET_ORDER.map((presetId) => (
-                        <button
-                          key={presetId}
-                          type="button"
-                          onClick={() => setModelPreset(presetId)}
-                          title={`${t.modelPresets[presetId].name} — ${t.modelPresets[presetId].speed}`}
-                          className={`flex-1 px-2.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                            modelPreset === presetId
-                              ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs'
-                              : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200'
-                          }`}
-                        >
-                          {t.modelPresets[presetId].short}
-                        </button>
-                      ))}
                     </div>
                   </div>
                 </div>
               </div>
             </div>
           </main>
+
+          {/* Claude Artifacts-style Split Side Panel */}
+          <ArtifactsPanel
+            artifact={activeArtifact}
+            artifacts={sessionArtifacts}
+            activeTab={artifactTab}
+            onChangeTab={setArtifactTab}
+            onSelectArtifact={(id) => handleOpenArtifact(id)}
+            onChangeCode={handleChangeArtifactCode}
+            onClose={() => setActiveArtifactId(null)}
+            onAskImprove={(prompt, mode) => void handleSend(prompt, mode)}
+            lang={lang}
+            isEdited={Boolean(activeArtifact && artifactEdits[activeArtifact.id] !== undefined)}
+            onResetEdits={handleResetArtifactEdits}
+          />
+          </div>
         )}
       </div>
 
@@ -1826,7 +2113,14 @@ export default function App() {
         liveVoice={liveVoice}
         onChangeLiveVoice={setLiveVoice}
       />
-      <WelcomeAnimation lang={lang} />
+      <CodesModal
+        isOpen={showCodesModal}
+        onClose={() => setShowCodesModal(false)}
+        lang={lang}
+        onSendPromptToChat={(prompt, mode) => void handleSend(prompt, mode)}
+      />
+      <WelcomeAnimation lang={lang} newYearVibe={newYearVibe} />
+      <NewYearAtmosphere enabled={newYearVibe} />
       <OfflineIndicator lang={lang} />
     </div>
   );

@@ -6,13 +6,11 @@ import { PWAInstallButton } from './PWAInstallButton';
 interface AboutSakoViewProps {
   lang: Language;
   onStartChat: () => void;
-  onOpenStudio: () => void;
 }
 
 export const AboutSakoView: React.FC<AboutSakoViewProps> = ({
   lang,
   onStartChat,
-  onOpenStudio,
 }) => {
   const t = getTranslation(lang);
 
@@ -45,13 +43,6 @@ export const AboutSakoView: React.FC<AboutSakoViewProps> = ({
               className="min-h-[44px] px-5 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
             >
               {t.chatTab}
-            </button>
-            <button
-              type="button"
-              onClick={onOpenStudio}
-              className="min-h-[44px] px-5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-zinc-900 dark:text-zinc-100 text-sm font-medium hover:border-indigo-500/60 transition-colors whitespace-nowrap shrink-0"
-            >
-              {t.studioTab}
             </button>
           </div>
         </section>
